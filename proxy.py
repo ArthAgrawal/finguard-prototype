@@ -37,8 +37,9 @@ import bank_core
 import detector
 
 HERE = Path(__file__).parent
-AUDIT_LOG = HERE / "finguard_audit.jsonl"
-PENDING = HERE / "finguard_pending.json"    # actions waiting for the customer's approval
+# The red team sets FG_AUDIT / FG_PENDING so its runs never touch the website's log or queue.
+AUDIT_LOG = Path(os.environ.get("FG_AUDIT") or HERE / "finguard_audit.jsonl")
+PENDING = Path(os.environ.get("FG_PENDING") or HERE / "finguard_pending.json")    # actions waiting for the customer's approval
 
 # The real servers FinGuard protects. They get the same environment as this proxy,
 # so they see the agent's session id (FG_SESSION) and the signed-in customer.

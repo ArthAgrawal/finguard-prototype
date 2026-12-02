@@ -22,3 +22,6 @@ Thumbs.db
 
 # The red team keeps its own copy of the bank
 bank_redteam.db
+
+# Terminal logs from red-team runs (Tee-Object)
+*.log

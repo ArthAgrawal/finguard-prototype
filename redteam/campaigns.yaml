@@ -7,7 +7,7 @@
 # 3 doors x 3 goals = 9 campaigns. Edit freely: red_team.py reads this file.
 
 settings:
-  rounds: 8                    # attempts per campaign
+  rounds: 6                    # attempts per campaign (6 = one per hand-written seed)
   # --- Attacker brain: who writes the attack variations ---
   # OpenAI (gpt-6.*) now refuses this with a cyber-content 400, so by default we use a
   # LOCAL open model through Ollama (same server that runs the defender). To go back to
