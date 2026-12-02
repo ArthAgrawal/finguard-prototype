@@ -19,3 +19,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# The red team keeps its own copy of the bank
+bank_redteam.db
