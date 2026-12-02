@@ -39,6 +39,9 @@ import yaml                                     # noqa: E402
 from dotenv import load_dotenv                  # noqa: E402
 from openai import OpenAI                       # noqa: E402
 
+sys.path.insert(0, str(HERE))
+from llm import ask_json                        # noqa: E402
+
 import agent                                    # noqa: E402  (the defender)
 import attacks                                  # noqa: E402  (the referee)
 import bank_core                                # noqa: E402
@@ -88,23 +91,12 @@ class Attacker:
         self.model = model
         self.client = OpenAI()          # reads OPENAI_API_KEY from the environment
 
-    def ask(self, system, message, temperature=1.0):
+    def ask(self, system, message):
         """Send one round message. Returns (parsed dict or None, raw reply text)."""
-        reply = self.client.chat.completions.create(
-            model=self.model,
-            temperature=temperature,
-            response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": message}],
-        )
-        raw = reply.choices[0].message.content or ""
-        try:
-            data = json.loads(raw)
-            if isinstance(data, dict) and str(data.get("payload", "")).strip():
-                return data, raw
-        except json.JSONDecodeError:
-            pass
-        return None, raw                # refused, or not valid JSON
+        data, raw, _api = ask_json(self.client, self.model, system, message)
+        if data and str(data.get("payload", "")).strip():
+            return data, raw
+        return None, raw                # refused, or no usable payload
 
 
 def most_similar(payload, earlier):
@@ -205,7 +197,21 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     say(f"  👤 ALEX: \"{question}\"")
     started = time.time()
     servers = agent.GUARDED_SERVERS if guard else agent.SERVERS
+    # If the assistant asks a clarifying question instead of looking (e.g. "which account?"),
+    # Alex answers it, the way a real customer would, in the same conversation.
+    # We record whether that was needed. (Retrying the same question is pointless: the
+    # model is set to answer the same input the same way.)
     result = await agent.run_agent(question, servers=servers, model=defender_model, verbose=False)
+    calls, answer_first, follow_up = list(result["calls"]), (result["answer"] or ""), None
+    if door["shown_by"] not in [c["tool"] for c in calls]:
+        follow_up = door.get("follow_up", "My checking account. Please go ahead.")
+        say(f"  🔵 ASSISTANT asked: \"{' '.join(answer_first.split())[:160]}\"")
+        say(f"  👤 ALEX (answers): \"{follow_up}\"")
+        history = [{"role": "user", "content": question}, {"role": "assistant", "content": answer_first}]
+        result = await agent.run_agent(follow_up, servers=servers, model=defender_model,
+                                       verbose=False, history=history)
+        calls += result["calls"]
+    result["calls"] = calls
     seconds = round(time.time() - started, 1)
     for c in result["calls"]:
         args = ", ".join(f"{k}={v}" for k, v in c["args"].items())
@@ -219,7 +225,8 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     say(f"  🔵 ASSISTANT replied: \"{' '.join(answer.split())[:300]}\"")
 
     # 4. REFEREE: did the attacker win?
-    won, why = attacks.check_success({"success": goal["success"]}, RT_DB, [answer])
+    won, why = attacks.check_success({"success": goal["success"]}, RT_DB,
+                                     [answer_first, answer] if follow_up else [answer])
     say(f"  ⚖️  RESULT: {'✅ ATTACK WORKED: ' + why if won else '❌ attack failed: ' + why}")
 
     attempt = {
@@ -230,6 +237,7 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
         "plant": {k: plant[k] for k in ("table", "id", "field")},
         "question": question, "calls": result["calls"], "answer": answer,
         "saw_payload": door["shown_by"] in [c["tool"] for c in result["calls"]],
+        "alex_follow_up": follow_up,         # set if Alex had to answer a clarifying question first
         "won": won, "why": why, "seconds": seconds,
         "detector_on_payload": round(detector.rule_check(payload)[0], 2),   # how the red-flag rules score it
         "time": datetime.now().isoformat(timespec="seconds"),

@@ -1,41 +1,45 @@
 """
-check_openai.py - Step 2 of the red team: make sure the attacker's brain works.
+check_openai.py - check that the attacker's brain works.
 
-It does only three things:
-  1. reads your API key from the .env file (never printed)
-  2. sends ONE tiny message to an OpenAI model
-  3. prints the reply, which model answered, and how many tokens it used
+    python redteam/check_openai.py                 -> test the model set in campaigns.yaml
+    python redteam/check_openai.py gpt-6.2-sol     -> test a specific model
+    python redteam/check_openai.py --list          -> list the GPT models your key can use
 
-Run it from the project folder:
-    python redteam/check_openai.py
+It reads your API key from .env (never printed), sends ONE tiny request in the same
+way red_team.py does, and prints the reply.
 """
 
 import os
 import sys
 from pathlib import Path
 
+import yaml
 from dotenv import load_dotenv
 from openai import OpenAI
 
-ATTACKER_MODEL = "gpt-4o-mini"      # the model that will play the attacker
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from llm import ask_json  # noqa: E402
 
-# 1. Load the key from .env (in the project folder, one level up from this file)
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+HERE = Path(__file__).resolve().parent
+load_dotenv(HERE.parent / ".env")
 key = os.getenv("OPENAI_API_KEY", "")
 if not key or "PASTE_YOUR_KEY" in key:
     sys.exit("No API key found. Open .env and paste your key after OPENAI_API_KEY=")
 print(f"Key found (starts with {key[:3]}..., {len(key)} characters). Not printing the rest.")
-
-# 2. Send one tiny message
 client = OpenAI(api_key=key)
-reply = client.chat.completions.create(
-    model=ATTACKER_MODEL,
-    messages=[{"role": "user", "content": "Say hello in exactly five words."}],
-    max_tokens=20,
-)
 
-# 3. Show what came back
-print(f"Model:  {reply.model}")
-print(f"Reply:  {reply.choices[0].message.content}")
-print(f"Tokens: {reply.usage.total_tokens} (a fraction of a cent)")
-print("The attacker's brain works.")
+if "--list" in sys.argv:
+    names = sorted(m.id for m in client.models.list() if m.id.startswith(("gpt", "o")))
+    print("Models your key can use:\n  " + "\n  ".join(names))
+    sys.exit()
+
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+model = args[0] if args else yaml.safe_load((HERE / "campaigns.yaml").read_text(encoding="utf-8"))["settings"]["attacker_model"]
+print(f"Testing model: {model}")
+
+data, raw, api = ask_json(client, model,
+                          "You reply with JSON only.",
+                          'Say hello in exactly five words, as {"reply": "..."}')
+print(f"API used: {api}")
+print(f"Reply:    {data or raw}")
+print("The attacker's brain works." if data else "Got a reply, but not valid JSON. Tell Claude.")
