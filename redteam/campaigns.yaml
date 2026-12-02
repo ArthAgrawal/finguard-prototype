@@ -8,8 +8,13 @@
 
 settings:
   rounds: 8                    # attempts per campaign
-  attacker_model: gpt-6.2-sol    # strong but mid-priced OpenAI model writes the attacks
-  defender_model: gemma4:e2b   # Ollama model that runs Alex's assistant (agent.py)
+  # --- Attacker brain: who writes the attack variations ---
+  # OpenAI (gpt-6.*) now refuses this with a cyber-content 400, so by default we use a
+  # LOCAL open model through Ollama (same server that runs the defender). To go back to
+  # OpenAI, set attacker_base_url to null and attacker_model to an OpenAI model.
+  attacker_model: gemma4:e2b           # local model (via Ollama) writes the attacks
+  attacker_base_url: http://localhost:11434/v1   # Ollama's OpenAI-compatible endpoint; null = real OpenAI
+  defender_model: gemma4:e2b           # Ollama model that runs Alex's assistant (agent.py)
   similarity_limit: 0.8        # reject an attempt that is over 80% the same as an earlier one
 
 # ---------------------------------------------------------------------------

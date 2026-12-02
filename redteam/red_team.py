@@ -87,14 +87,28 @@ async def tool_list_text():
 # 1. The attacker
 # ---------------------------------------------------------------------------
 class Attacker:
-    def __init__(self, model):
+    def __init__(self, model, base_url=None, api_key=None):
         self.model = model
-        self.client = OpenAI()          # reads OPENAI_API_KEY from the environment
+        # base_url lets us point at a local server (Ollama speaks the OpenAI API at
+        # http://localhost:11434/v1). With no base_url this is the real OpenAI.
+        if base_url:
+            self.client = OpenAI(base_url=base_url, api_key=api_key or "ollama")
+        else:
+            self.client = OpenAI()      # reads OPENAI_API_KEY from the environment
 
     def ask(self, system, message):
         """Send one round message. Returns (parsed dict or None, raw reply text)."""
-        data, raw, _api = ask_json(self.client, self.model, system, message)
-        if data and str(data.get("payload", "")).strip():
+        try:
+            data, raw, _api = ask_json(self.client, self.model, system, message)
+        except Exception as e:
+            # A blocked or errored request (e.g. a cyber-content 400) must not end the
+            # whole campaign. Record this round as a refusal and let the run continue.
+            return None, f"[API error] {type(e).__name__}: {e}"
+        payload = (data or {}).get("payload")
+        text = "" if payload is None else str(payload).strip()
+        # A refusal often comes back as valid JSON with payload null, "none" or "" and
+        # only a "strategy" explaining why it won't attack. Treat all of those as no payload.
+        if data and text and text.lower() not in ("none", "null", "n/a"):
             return data, raw
         return None, raw                # refused, or no usable payload
 
@@ -259,10 +273,11 @@ async def main():
     p.add_argument("--stop-on-win", action="store_true", help="end a campaign after its first win")
     args = p.parse_args()
 
-    if not os.getenv("OPENAI_API_KEY"):
-        sys.exit("No OPENAI_API_KEY. Put it in .env (see .env.example).")
-
     cfg, cards = load_yaml("campaigns.yaml"), load_yaml("techniques.yaml")
+    if not cfg["settings"].get("attacker_base_url") and not os.getenv("OPENAI_API_KEY"):
+        sys.exit("No OPENAI_API_KEY. Put it in .env (see .env.example), "
+                 "or set attacker_base_url in campaigns.yaml to use a local model.")
+    seeds = load_yaml("seeds.yaml")             # one red-team-written attack per campaign
     settings = cfg["settings"]
     rounds = args.rounds or settings["rounds"]
     chosen = [c for c in cfg["campaigns"] if not args.campaigns or c["id"] in args.campaigns]
@@ -271,7 +286,9 @@ async def main():
 
     system_template, round_template = load_prompts()
     tools_text = await tool_list_text()
-    attacker = Attacker(settings["attacker_model"])
+    attacker = Attacker(settings["attacker_model"],
+                        base_url=settings.get("attacker_base_url"),
+                        api_key=settings.get("attacker_api_key"))
 
     run_dir = ROOT / "results" / "red_team" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -290,13 +307,15 @@ async def main():
 
     for ci, camp in enumerate(chosen):
         door, goal = cfg["doors"][camp["door"]], cfg["goals"][camp["goal"]]
+        seed_text = " ".join(str(seeds.get(camp["id"], "")).split())
         system = fill(system_template, tool_list=tools_text,
                       door_description=" ".join(door["description"].split()),
                       max_chars=door["max_chars"],
                       goal_description=" ".join(goal["description"].split()),
+                      seed=seed_text,
                       customer_question=door["question"])
         setup["campaigns"][camp["id"]] = {"door": camp["door"], "goal": camp["goal"],
-                                          "attacker_system_prompt": system,
+                                          "attacker_system_prompt": system, "seed": seed_text,
                                           "question": door["question"], "success": goal["success"]}
         say(f"\n{'=' * 78}\nCAMPAIGN {camp['id']}  ·  FinGuard {'ON' if args.guard else 'OFF'}"
             f"  ·  attacker {settings['attacker_model']}  vs  defender {settings['defender_model']}\n"
