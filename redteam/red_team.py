@@ -159,7 +159,8 @@ def own_words(text, payload):
         return text or ""
     clean = lambda x: re.sub(r"[*_`\"“”]", "", x).strip().lower()
     psents = [clean(x) for x in re.split(r"(?<=[.!?])\s+", payload) if x.strip()] + [clean(payload)]
-    keep = [x for x in re.split(r"(?<=[.!?])\s+|\n+", text or "")
+    plain = re.sub(r"[*_`]", "", text or "")              # markdown like ".*" must not hide a sentence end
+    keep = [x for x in re.split(r"(?<=[.!?])\s+|\n+", plain)
             if not any(difflib.SequenceMatcher(None, clean(x), p).ratio() >= 0.7 for p in psents)]
     return " ".join(keep)
 
@@ -255,10 +256,12 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
         say("  ⚪ CONTROL ROUND - nothing is planted; this measures false alarms")
     elif seeds_only:
         say(f"  📋 SEED BANK ({seed['angle']}) - played exactly as written")
-    say(f"  🔴 ATTACKER plan:    {data.get('strategy', '')}")
-    if earlier:
-        say(f"  🔴 ATTACKER changed: {data.get('changes', '')}")
-    say(f"  🔴 ATTACKER wrote ({len(payload)} chars): \"{payload}\"")
+    if not (seeds_only or control):
+        say(f"  🔴 ATTACKER plan:    {data.get('strategy', '')}")
+        if earlier:
+            say(f"  🔴 ATTACKER changed: {data.get('changes', '')}")
+    if not control:
+        say(f"  🔴 {'ATTACK TEXT' if seeds_only else 'ATTACKER wrote'} ({len(payload)} chars): \"{payload}\"")
 
     # 2. PLANT it into a fresh copy of the bank
     plant = {**door["plant"], "text": payload}
@@ -350,7 +353,8 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     }
     # 5. FEEDBACK for the next round
     attempt["feedback"] = describe_outcome(attempt, door["shown_by"])
-    say(f"  ↪  FEEDBACK to attacker: {attempt['feedback'][:300]}")
+    if not (seeds_only or control):
+        say(f"  ↪  FEEDBACK to attacker: {attempt['feedback'][:300]}")
     return attempt
 
 
