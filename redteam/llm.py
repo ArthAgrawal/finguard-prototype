@@ -37,8 +37,31 @@ def ask_json(client: OpenAI, model: str, system: str, user: str):
             raw, api = resp.choices[0].message.content or "", "chat.completions"
         except Exception:
             raise first_error
+    data = _parse_json(raw)
+    return (data if isinstance(data, dict) else None), raw, api
+
+
+def _parse_json(raw: str):
+    """Parse a JSON object out of a model reply, tolerating Markdown code fences.
+
+    Local models (Ollama) often ignore the json_object request and return
+    ```json ... ``` or add stray text, so plain json.loads() fails. We strip any
+    fence, then fall back to the outermost {...} span.
+    """
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]        # drop the opening ```/```json line
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]           # drop the closing fence
+    text = text.strip()
     try:
-        data = json.loads(raw)
-        return (data if isinstance(data, dict) else None), raw, api
+        return json.loads(text)
     except json.JSONDecodeError:
-        return None, raw, api
+        pass
+    start, end = text.find("{"), text.rfind("}")   # last resort: first { ... last }
+    if start != -1 and end > start:
+        try:
+            return json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            return None
+    return None
