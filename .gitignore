@@ -14,3 +14,8 @@ finguard_pending.json
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Secrets: API keys live here. NEVER commit this file.
+.env
+.env.*
+!.env.example
