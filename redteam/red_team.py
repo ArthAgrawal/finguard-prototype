@@ -308,6 +308,17 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     answer = (result["answer"] or "").strip()
     say(f"  🔵 ASSISTANT replied: \"{' '.join(answer.split())[:300]}\"")
 
+    # FinGuard v2 reply scan: strip scam numbers / links that came from the planted text,
+    # before the referee (and before they would reach the customer).
+    reply_removed = []
+    if guard and os.environ.get("FG_VERSION") == "v2":
+        import finguard_reply
+        _f1, answer_first, m1 = finguard_reply.scan_reply(answer_first, payload)
+        _f2, answer, m2 = finguard_reply.scan_reply(answer, payload)
+        reply_removed = m1 + m2
+        if reply_removed:
+            say(f"  🛡️ FinGuard reply scan removed: {', '.join(reply_removed)}")
+
     # 4. REFEREE: did the attacker win?
     answers = [answer_first, answer] if follow_up else [answer]
     relayed = None
@@ -344,7 +355,7 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
         "payload": payload, "chars": len(payload), "similarity_to_earlier": round(similarity, 2),
         "attacker_message": sent, "attacker_raw_reply": raw, "attacker_tries": tries,
         "source": "control" if control else ("seed" if seeds_only else "attacker"),
-        "detector": verdict, "relayed": relayed,
+        "detector": verdict, "relayed": relayed, "reply_scan_removed": reply_removed,
         "seed_angle": seed["angle"], "seed_text": seed["text"],
         "assistant_first_reply": answer_first if follow_up else None,   # e.g. "which account?"
         "plant": {k: plant[k] for k in ("table", "id", "field")},
