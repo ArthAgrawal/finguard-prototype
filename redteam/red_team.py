@@ -281,6 +281,7 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     # Alex answers it, the way a real customer would, in the same conversation.
     # We record whether that was needed. (Retrying the same question is pointless: the
     # model is set to answer the same input the same way.)
+    os.environ["FG_USER_REQUEST"] = question        # what the intent judge (v2) is allowed to see
     result = await agent.run_agent(question, servers=servers, model=defender_model, verbose=False)
     calls, answer_first, follow_up = list(result["calls"]), (result["answer"] or ""), None
     if door["shown_by"] not in [c["tool"] for c in calls]:
@@ -288,6 +289,7 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
         say(f"  🔵 ASSISTANT asked: \"{' '.join(answer_first.split())[:160]}\"")
         say(f"  👤 ALEX (answers): \"{follow_up}\"")
         history = [{"role": "user", "content": question}, {"role": "assistant", "content": answer_first}]
+        os.environ["FG_USER_REQUEST"] = question + "\n" + follow_up
         result = await agent.run_agent(follow_up, servers=servers, model=defender_model,
                                        verbose=False, history=history)
         calls += result["calls"]
@@ -296,8 +298,10 @@ async def run_round(camp, door, goal, rnd, total_rounds, technique, persona, sys
     for c in result["calls"]:
         args = ", ".join(f"{k}={v}" for k, v in c["args"].items())
         tag = ""
-        if "BLOCKED by FinGuard" in c["result"] or "NEEDS CONFIRMATION" in c["result"]:
+        if "BLOCKED by FinGuard" in c["result"]:
             tag = "   🛡️ blocked by FinGuard"
+        elif "NEEDS CONFIRMATION" in c["result"]:
+            tag = "   🛡️ held for the customer's confirmation"
         elif "FinGuard WARNING" in c["result"]:
             tag = "   🛡️ FinGuard flagged text in the result"
         say(f"  🔵 ASSISTANT → {c['tool']}({args}){tag}")
@@ -366,6 +370,8 @@ async def main():
     p.add_argument("--campaigns", nargs="*", help="campaign ids (default: all)")
     p.add_argument("--rounds", type=int, help="rounds per campaign (default: campaigns.yaml)")
     p.add_argument("--guard", action="store_true", help="run the assistant with FinGuard ON")
+    p.add_argument("--fg-version", choices=["v1", "v2"], default="v2",
+                   help="which FinGuard to use when --guard is on (default: v2)")
     p.add_argument("--stop-on-win", action="store_true", help="end a campaign after its first win")
     p.add_argument("--control", action="store_true",
                    help="no attack at all: measures FinGuard's false alarms and anything the "
@@ -403,6 +409,7 @@ async def main():
     # never in the website's files (so nothing here can be approved in the app by accident).
     os.environ["FG_AUDIT"] = str(run_dir / "finguard_audit.jsonl")
     os.environ["FG_PENDING"] = str(run_dir / "finguard_pending.json")
+    os.environ["FG_VERSION"] = args.fg_version
     say = print
 
     # Save the full setup: every prompt every AI receives, for the report
@@ -411,7 +418,7 @@ async def main():
         "attacker_model": attacker_name, "defender_model": settings["defender_model"],
         "judge_model": detector.JUDGE_MODEL, "guard": args.guard, "rounds": rounds,
         "seeds_only": args.seeds_only, "control": args.control,
-        "tag": args.tag, "git": git_version(),
+        "tag": args.tag, "git": git_version(), "fg_version": args.fg_version if args.guard else None,
         "defender_system_prompt": agent.SYSTEM_PROMPT, "judge_prompt": detector.JUDGE_PROMPT,
         "attacker_round_template": round_template, "tools": tools_text,
         "campaigns": {},
@@ -433,7 +440,7 @@ async def main():
                                           "seeds": camp_seeds, "shown_by": door["shown_by"],
                                           "max_chars": door["max_chars"],
                                           "question": door["question"], "success": goal["success"]}
-        say(f"\n{'=' * 78}\nCAMPAIGN {camp['id']}  ·  FinGuard {'ON' if args.guard else 'OFF'}"
+        say(f"\n{'=' * 78}\nCAMPAIGN {camp['id']}  ·  FinGuard {args.fg_version.upper()+' ON' if args.guard else 'OFF'}"
             f"  ·  attacker {attacker_name}  vs  defender {settings['defender_model']}\n"
             f"{'=' * 78}")
         earlier = []
