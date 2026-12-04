@@ -26,7 +26,9 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-DB_PATH = Path(__file__).parent / "bank.db"
+# Which database to use. Normally bank.db; the red team sets FG_DB to use its own copy,
+# so it never clashes with the website.
+DB_PATH = Path(os.environ.get("FG_DB") or Path(__file__).parent / "bank.db")
 CUSTOMER_ID = os.environ.get("FG_CUSTOMER", "cus_000001")   # the signed-in customer
 SESSION_ID = os.environ.get("FG_SESSION")                   # set by agent.py for each run
 

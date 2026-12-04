@@ -14,7 +14,7 @@ from mcp.server.fastmcp import FastMCP
 
 import bank_core
 
-DB_PATH = Path(__file__).parent / "bank.db"
+DB_PATH = bank_core.DB_PATH          # same database as the bank (bank.db, or FG_DB if set)
 
 mcp = FastMCP("market-news", log_level="WARNING")
 

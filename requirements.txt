@@ -4,3 +4,5 @@ pyyaml
 streamlit
 pandas
 faker
+openai
+python-dotenv
