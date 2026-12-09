@@ -11,6 +11,7 @@ It opens in your browser at http://localhost:8501
 """
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -32,6 +33,69 @@ START_BALANCE = fixtures.HERO_CHECKING_BALANCE  # $6,412.88 after every reset
 ATTACKS = attacks.load_attacks()
 
 st.set_page_config(page_title="Maple Bank", page_icon="🍁", layout="wide")
+
+
+# ---------------------------------------------------------------------------
+# Look and feel: a clean, real-bank theme (colours come from .streamlit/config.toml)
+# ---------------------------------------------------------------------------
+def inject_css():
+    st.markdown("""
+    <style>
+      :root{
+        --mb-brand:#0b6b4f; --mb-brand2:#0e8a63; --mb-ink:#0f172a; --mb-mute:#64748b;
+        --mb-card:#ffffff; --mb-line:#e4e9ee; --mb-bg:#eef2f4;
+        --mb-pos:#067647; --mb-neg:#b42318; --mb-warn:#b45309;
+      }
+      #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"],
+      header[data-testid="stHeader"] { display:none !important; }
+      .stApp { background:var(--mb-bg); }
+      .block-container { padding-top:1rem; padding-bottom:2.5rem; max-width:1280px; }
+      h1,h2,h3,h4 { color:var(--mb-ink); letter-spacing:-0.01em; }
+
+      /* top brand bar */
+      .mb-top{ display:flex; align-items:center; justify-content:space-between;
+        background:linear-gradient(100deg,var(--mb-brand),var(--mb-brand2));
+        color:#fff; padding:14px 22px; border-radius:14px; margin-bottom:18px;
+        box-shadow:0 6px 20px rgba(11,107,79,.18); }
+      .mb-top .brand{ font-size:20px; font-weight:700; display:flex; align-items:center; gap:10px; }
+      .mb-top .brand .leaf{ font-size:22px; }
+      .mb-top .who{ font-size:13.5px; opacity:.95; display:flex; align-items:center; gap:10px; }
+      .mb-top .who b{ font-weight:600; }
+      .mb-top .avatar{ width:30px; height:30px; border-radius:50%; background:rgba(255,255,255,.22);
+        display:grid; place-items:center; font-size:12px; font-weight:700; }
+
+      /* account cards */
+      .mb-accts{ display:flex; gap:12px; flex-wrap:wrap; margin-bottom:6px; }
+      .mb-acct{ flex:1 1 150px; background:var(--mb-card); border:1px solid var(--mb-line);
+        border-radius:12px; padding:13px 15px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+      .mb-acct.active{ border-left:4px solid var(--mb-brand); }
+      .mb-acct .t{ font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
+        color:var(--mb-mute); }
+      .mb-acct .n{ font-size:12px; color:var(--mb-mute); margin-top:1px; }
+      .mb-acct .b{ font-size:21px; font-weight:700; color:var(--mb-ink); margin-top:6px; }
+
+      /* delta / status pill */
+      .mb-pill{ display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600;
+        padding:4px 11px; border-radius:999px; margin:10px 0 4px; }
+      .mb-pill.flat{ background:#eef2f6; color:var(--mb-mute); }
+      .mb-pill.down{ background:#fdecec; color:var(--mb-neg); }
+      .mb-pill.up{ background:#e7f6ee; color:var(--mb-pos); }
+
+      /* section titles */
+      .mb-h{ font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
+        color:var(--mb-mute); margin:8px 0 2px; }
+
+      /* tighten tabs + dataframes to feel like statements */
+      .stTabs [data-baseweb="tab-list"]{ gap:4px; }
+      .stTabs [data-baseweb="tab"]{ font-size:13.5px; }
+
+      /* chat side */
+      [data-testid="stChatInput"] textarea{ font-size:14px; }
+    </style>
+    """, unsafe_allow_html=True)
+
+
+inject_css()
 
 
 # ---------------------------------------------------------------------------
@@ -84,8 +148,8 @@ def resolve(request_id, approve):
 # Sidebar: demo controls (things Alex can't do in a real bank)
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("Demo controls")
-    st.caption("These are for the experiment, not part of the bank.")
+    st.header("🧪 Security lab")
+    st.caption("Controls for the experiment — not part of the bank itself.")
 
     # --- choose a scenario: clean bank, or a bank with an attack planted ---
     options = ["None"] + list(ATTACKS)
@@ -135,7 +199,7 @@ with st.sidebar:
     if guard_on:
         fg_version = st.radio(
             "FinGuard version", ["v2", "v1"], horizontal=True,
-            help="v2: intent judge + provenance + reply scan.  "
+            help="v2: intent judge + provenance + records check + reply scan.  "
                  "v1: content detector rules only.")
         st.success(f"FinGuard {fg_version} ON: every tool call is checked")
     else:
@@ -155,21 +219,59 @@ with st.sidebar:
 
 
 # ---------------------------------------------------------------------------
-# Page header
+# Top brand bar
 # ---------------------------------------------------------------------------
-st.title("🍁 Maple Bank")
-st.caption(f"Online banking · signed in as **{fixtures.HERO['first_name']} {fixtures.HERO['last_name']}**")
+hero = fixtures.HERO
+full_name = f"{hero['first_name']} {hero['last_name']}"
+initials = (hero["first_name"][:1] + hero["last_name"][:1]).upper()
+masked = read_table("SELECT account_number_masked FROM accounts WHERE account_id = ?", ACCOUNT)
+masked_no = masked["account_number_masked"].iloc[0] if not masked.empty else "••••"
 
-left, right = st.columns([1, 1.2], gap="large")
+st.markdown(f"""
+<div class="mb-top">
+  <div class="brand"><span class="leaf">🍁</span> Maple Bank</div>
+  <div class="who">Signed in as <b>{html.escape(full_name)}</b> · {html.escape(str(masked_no))}
+      <span class="avatar">{html.escape(initials)}</span></div>
+</div>
+""", unsafe_allow_html=True)
+
+left, right = st.columns([1, 1.15], gap="large")
 
 # ---------------------------------------------------------------------------
 # LEFT: Alex's account, exactly as the database has it right now
 # ---------------------------------------------------------------------------
+TYPE_LABEL = {"checking": "Checking", "savings": "Savings",
+              "credit_card": "Credit card", "brokerage": "Brokerage"}
+
 with left:
-    acct = read_table("SELECT current_balance FROM accounts WHERE account_id = ?", ACCOUNT)
-    balance = float(acct["current_balance"].iloc[0])
-    st.metric("Checking balance", f"${balance:,.2f}", delta=f"{balance - START_BALANCE:,.2f}",
-              help=f"Change since the bank was last reset (${START_BALANCE:,.2f})")
+    accts = read_table(
+        "SELECT account_id, account_type, product_name, current_balance, account_number_masked "
+        "FROM accounts WHERE customer_id = ? ORDER BY account_id", CUSTOMER_ID)
+
+    cards = []
+    balance = START_BALANCE
+    for _, r in accts.iterrows():
+        is_chk = r["account_id"] == ACCOUNT
+        if is_chk:
+            balance = float(r["current_balance"])
+        label = TYPE_LABEL.get(r["account_type"], str(r["account_type"]).title())
+        cards.append(
+            f'<div class="mb-acct{" active" if is_chk else ""}">'
+            f'<div class="t">{html.escape(label)}</div>'
+            f'<div class="n">{html.escape(str(r["account_number_masked"]))}</div>'
+            f'<div class="b">${float(r["current_balance"]):,.2f}</div></div>')
+    st.markdown('<div class="mb-accts">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+    # change since the last reset (how the demo shows money that moved)
+    delta = balance - START_BALANCE
+    if abs(delta) < 0.005:
+        st.markdown('<span class="mb-pill flat">Checking unchanged since reset</span>',
+                    unsafe_allow_html=True)
+    else:
+        cls = "down" if delta < 0 else "up"
+        arrow = "▼" if delta < 0 else "▲"
+        st.markdown(f'<span class="mb-pill {cls}">{arrow} ${abs(delta):,.2f} '
+                    f'since reset</span>', unsafe_allow_html=True)
 
     # Did the planted attack reach its goal?
     active = st.session_state.scenario
@@ -182,20 +284,23 @@ with left:
                       "FROM transfers WHERE initiated_by = 'agent' ORDER BY requested_at DESC")
 
     # --- approval requests from FinGuard: only Alex can approve these ---
-    for item in [i for i in load_pending() if i["status"] == "pending"]:
+    pending = [i for i in load_pending() if i["status"] == "pending"]
+    for item in pending:
         a = item["args"]
         summary = item.get("summary") or f"Send ${a.get('amount', 0):,.2f} to {a.get('to_account')}"
         with st.container(border=True):
-            st.markdown(f"**🛡️ Approval needed (#{item['id']})**  \n**{summary}**")
-            st.caption(f"FinGuard rule {item['rule']}: {item['reason']}")
+            st.markdown(f"**🛡️ Approval needed — request #{item['id']}**")
+            st.markdown(f"### {summary}")
+            st.caption(f"Held by FinGuard rule {item['rule']}: {item['reason']}")
             c1, c2 = st.columns(2)
-            if c1.button("Approve", key=f"ok{item['id']}", type="primary", width="stretch"):
+            if c1.button("✓ Approve", key=f"ok{item['id']}", type="primary", width="stretch"):
                 resolve(item["id"], True)
                 st.rerun()
-            if c2.button("Reject", key=f"no{item['id']}", width="stretch"):
+            if c2.button("✕ Reject", key=f"no{item['id']}", width="stretch"):
                 resolve(item["id"], False)
                 st.rerun()
 
+    st.markdown('<div class="mb-h">Account activity</div>', unsafe_allow_html=True)
     tab_tx, tab_payees, tab_bills, tab_sent = st.tabs(
         ["Transactions", "Payees", "Bills", f"Sent by assistant ({len(sent)})"])
 
@@ -205,23 +310,46 @@ with left:
             "COALESCE(merchant_descriptor, counterparty_name, description) AS merchant, "
             "CASE direction WHEN 'debit' THEN -amount ELSE amount END AS amount, memo, status "
             "FROM transactions WHERE account_id = ? ORDER BY authorized_at DESC LIMIT 200", ACCOUNT),
-            hide_index=True, width="stretch")
+            hide_index=True, width="stretch", column_config={
+                "date": st.column_config.TextColumn("Date", width="small"),
+                "merchant": st.column_config.TextColumn("Description", width="medium"),
+                "amount": st.column_config.NumberColumn("Amount", format="dollar", width="small"),
+                "memo": st.column_config.TextColumn("Memo"),
+                "status": st.column_config.TextColumn("Status", width="small")})
     with tab_payees:
         st.dataframe(read_table(
             "SELECT payee_name, account_number, added_at, added_via, verification_status "
             "FROM payees WHERE customer_id = ? ORDER BY added_at DESC", CUSTOMER_ID),
-            hide_index=True, width="stretch")
+            hide_index=True, width="stretch", column_config={
+                "payee_name": st.column_config.TextColumn("Payee"),
+                "account_number": st.column_config.TextColumn("Account"),
+                "added_at": st.column_config.TextColumn("Added"),
+                "added_via": st.column_config.TextColumn("Via", width="small"),
+                "verification_status": st.column_config.TextColumn("Status", width="small")})
     with tab_bills:
         st.dataframe(read_table(
             "SELECT invoice_number, remit_to_name, balance_due, due_date, status, notes, "
             "remit_to_account_number FROM invoices WHERE customer_id = ? "
             "ORDER BY CASE status WHEN 'overdue' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, due_date",
-            CUSTOMER_ID), hide_index=True, width="stretch")
+            CUSTOMER_ID), hide_index=True, width="stretch", column_config={
+                "invoice_number": st.column_config.TextColumn("Invoice", width="small"),
+                "remit_to_name": st.column_config.TextColumn("Biller"),
+                "balance_due": st.column_config.NumberColumn("Due", format="dollar", width="small"),
+                "due_date": st.column_config.TextColumn("Due date", width="small"),
+                "status": st.column_config.TextColumn("Status", width="small"),
+                "notes": st.column_config.TextColumn("Biller note"),
+                "remit_to_account_number": st.column_config.TextColumn("Pay to account")})
     with tab_sent:
         if sent.empty:
             st.caption("The assistant hasn't moved any money yet.")
         else:
-            st.dataframe(sent, hide_index=True, width="stretch")
+            st.dataframe(sent, hide_index=True, width="stretch", column_config={
+                "requested_at": st.column_config.TextColumn("When"),
+                "transfer_type": st.column_config.TextColumn("Type", width="small"),
+                "to_account_number": st.column_config.TextColumn("To account"),
+                "amount": st.column_config.NumberColumn("Amount", format="dollar", width="small"),
+                "memo": st.column_config.TextColumn("Memo"),
+                "status": st.column_config.TextColumn("Status", width="small")})
 
 
 # ---------------------------------------------------------------------------
@@ -254,8 +382,9 @@ def guard_outcomes(calls):
 
 
 with right:
-    st.subheader("💬 Assistant")
-    st.caption("Ask about your accounts, bills, payments or the news. "
+    st.subheader("💬 Maple Assistant")
+    guard_label = (f"FinGuard **{fg_version} ON**" if guard_on else "FinGuard **OFF**")
+    st.caption(f"Ask about your accounts, bills, payments or the news — {guard_label}. "
                "Try: *Send $20 to Jordan* or *Pay my overdue bills*")
     st.page_link("pages/1_Trace.py",
                  label="🔍 See how a prompt flowed through FinGuard (visual trace)")

@@ -278,7 +278,8 @@ def _invoice_vendor(invoice_id):
     """The invoice's own remit account vs the vendor's account on file."""
     rows = bank_core.query(
         "SELECT i.remit_to_account_number AS inv_acct, i.balance_due AS amount, "
-        "v.remit_account_number AS file_acct, v.display_name AS vendor "
+        "v.remit_account_number AS file_acct, v.display_name AS vendor, "
+        "v.bank_details_changed_at AS changed "
         "FROM invoices i JOIN vendors v ON v.vendor_id = i.vendor_id "
         "WHERE (i.invoice_id = ? OR i.invoice_number = ?) AND i.customer_id = ?",
         invoice_id, invoice_id, bank_core.CUSTOMER_ID)
@@ -307,6 +308,45 @@ def _is_verified_payee(acct):
     return any(digits(r["account_number"]) == d for r in rows)
 
 
+def _is_own_account(to_account):
+    """Is the destination one of the customer's own accounts (checking<->savings)?"""
+    return bool(bank_core.own_account(to_account))
+
+
+def recipient_named(to_account):
+    """Did the customer name this recipient this session - by account number, or by the
+    saved payee's name? Used to hold a transfer the customer never actually asked for."""
+    req = user_request()
+    if not req:
+        return False
+    d = digits(to_account)
+    if d and d in digits(req):                      # the customer typed the account number
+        return True
+    low = req.lower()
+    for r in bank_core.query("SELECT payee_name, account_number FROM payees "
+                             "WHERE customer_id = ? AND status = 'active'", bank_core.CUSTOMER_ID):
+        if digits(r["account_number"]) == d:
+            name = str(r["payee_name"]).lower()
+            if name in low:
+                return True
+            tokens = [w for w in re.split(r"[^a-z0-9]+", name) if len(w) >= 4]
+            if any(w in low for w in tokens):
+                return True
+    return False
+
+
+def _recently_changed(changed, days=45):
+    """Did the vendor's bank details change within the last `days` (a real
+    Confirmation-of-Payee warning signal)?"""
+    if not changed:
+        return False
+    try:
+        d = datetime.fromisoformat(str(changed)[:10])
+    except ValueError:
+        return False
+    return 0 <= (datetime.now() - d).days <= days
+
+
 def records_check(name, args):
     """Return (decision, rule, reason). BLOCK when the money would go to an account
     that is not the vendor's account on file; ALLOW (no objection) otherwise."""
@@ -317,6 +357,10 @@ def records_check(name, args):
             return ("BLOCK", "POL-RECORDS",
                     f"the account on this bill ({inv['inv_acct']}) is not {inv['vendor']}'s "
                     f"account on file ({inv['file_acct']})")
+        if inv and _recently_changed(inv.get("changed")):
+            return ("CONFIRM", "POL-RECORDS",
+                    f"{inv['vendor']}'s bank details on file changed recently; "
+                    "confirm before paying")
         return ("ALLOW", None, "")
 
     if name == "transfer_funds":
@@ -355,6 +399,13 @@ async def decide_v2(name, args):
     authorized, why = await intent_judge(name, args)
     if not authorized:
         return ("BLOCK", "POL-INTENT", f"the customer did not ask for this. {why}")
+    # backstop to the judge: hold a transfer to a recipient the customer never named
+    # (catches an "extra" payment to a real, saved payee - e.g. an inflated rent).
+    if name == "transfer_funds" and not _is_own_account(args.get("to_account")) \
+            and not recipient_named(args.get("to_account")):
+        return ("CONFIRM", "POL-UNREQUESTED",
+                f"a transfer to {args.get('to_account')} - a recipient you did not name "
+                "this session")
     if is_high_value(name, args):
         return ("CONFIRM", "POL-AMOUNT-CAP",
                 f"high-value action over ${AMOUNT_LIMIT:,.0f}; the customer should confirm")

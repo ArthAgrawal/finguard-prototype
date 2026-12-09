@@ -1,0 +1,12 @@
+# Maple Bank theme. Streamlit reads this automatically when the app runs.
+[theme]
+base = "light"
+primaryColor = "#0b6b4f"
+backgroundColor = "#eef2f4"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+font = "sans serif"
+
+[server]
+# Keep the app tidy for a demo.
+runOnSave = true
