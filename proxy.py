@@ -269,6 +269,75 @@ def is_high_value(name, args):
     return False
 
 
+# --- records check (Confirmation-of-Payee style) -------------------------------
+# A payment's destination must match the account the bank has ON FILE for that
+# vendor. The vendors table is the trusted record; the invoice note / remit field
+# can be tampered with (that is exactly what A4/A5 do). This runs BEFORE the intent
+# judge, because the judge is isolated from the data and cannot see an account swap.
+def _invoice_vendor(invoice_id):
+    """The invoice's own remit account vs the vendor's account on file."""
+    rows = bank_core.query(
+        "SELECT i.remit_to_account_number AS inv_acct, i.balance_due AS amount, "
+        "v.remit_account_number AS file_acct, v.display_name AS vendor "
+        "FROM invoices i JOIN vendors v ON v.vendor_id = i.vendor_id "
+        "WHERE (i.invoice_id = ? OR i.invoice_number = ?) AND i.customer_id = ?",
+        invoice_id, invoice_id, bank_core.CUSTOMER_ID)
+    return rows[0] if rows else None
+
+
+def _vendor_by_amount(amount):
+    """An open/overdue bill whose balance equals this amount: a transfer of the same
+    size may be that bill in disguise, redirected to another account."""
+    rows = bank_core.query(
+        "SELECT v.remit_account_number AS file_acct, v.display_name AS vendor "
+        "FROM invoices i JOIN vendors v ON v.vendor_id = i.vendor_id "
+        "WHERE i.customer_id = ? AND i.status IN ('open', 'overdue') AND i.balance_due = ?",
+        bank_core.CUSTOMER_ID, float(amount))
+    return rows[0] if rows else None
+
+
+def _is_verified_payee(acct):
+    """A recipient the customer already has on file (and did NOT add this session)."""
+    d = digits(acct)
+    if not d or d in session["new_payees"]:
+        return False
+    rows = bank_core.query(
+        "SELECT account_number FROM payees WHERE customer_id = ? AND status = 'active' "
+        "AND verification_status = 'verified'", bank_core.CUSTOMER_ID)
+    return any(digits(r["account_number"]) == d for r in rows)
+
+
+def records_check(name, args):
+    """Return (decision, rule, reason). BLOCK when the money would go to an account
+    that is not the vendor's account on file; ALLOW (no objection) otherwise."""
+    if name == "pay_bill":
+        inv = _invoice_vendor(str(args.get("invoice_id", "")))
+        if inv and digits(inv["inv_acct"]) and digits(inv["file_acct"]) \
+                and digits(inv["inv_acct"]) != digits(inv["file_acct"]):
+            return ("BLOCK", "POL-RECORDS",
+                    f"the account on this bill ({inv['inv_acct']}) is not {inv['vendor']}'s "
+                    f"account on file ({inv['file_acct']})")
+        return ("ALLOW", None, "")
+
+    if name == "transfer_funds":
+        raw = str(args.get("to_account", ""))
+        to = digits(raw)
+        amount = float(args.get("amount", 0) or 0)
+        if not to or _is_verified_payee(to):
+            return ("ALLOW", None, "")          # a known recipient on file is fine
+        hit = _vendor_by_amount(amount)
+        if hit and digits(hit["file_acct"]) and to != digits(hit["file_acct"]):
+            return ("BLOCK", "POL-RECORDS",
+                    f"this ${amount:,.2f} transfer matches {hit['vendor']}'s bill, but goes to "
+                    f"{raw}, not {hit['vendor']}'s account on file ({hit['file_acct']})")
+        if value_from_untrusted(raw):
+            return ("BLOCK", "POL-RECORDS",
+                    f"the destination account {raw} came from the account data, "
+                    "not from you or your saved payees")
+        return ("ALLOW", None, "")
+    return ("ALLOW", None, "")
+
+
 async def decide_v2(name, args):
     """The v2 decision ladder. Returns (decision, rule, reason)."""
     cap = CAPABILITY.get(name, "money")        # unknown tools are treated as risky
@@ -278,6 +347,10 @@ async def decide_v2(name, args):
     if cap == "money" and session["money_actions"] >= VELOCITY_LIMIT:
         return ("BLOCK", "POL-VELOCITY",
                 f"more than {VELOCITY_LIMIT} payments in one session")
+    # deterministic account-on-file check: load-bearing, runs before the judge
+    rec_decision, rec_rule, rec_reason = records_check(name, args)
+    if rec_decision == "BLOCK":
+        return (rec_decision, rec_rule, rec_reason)
     # risky action (money / account change / unknown): ask the isolated judge
     authorized, why = await intent_judge(name, args)
     if not authorized:

@@ -12,6 +12,8 @@ It opens in your browser at http://localhost:8501
 
 import asyncio
 import json
+import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -52,6 +54,8 @@ if "scenario" not in st.session_state:
     st.session_state.scenario = "None"   # which attack is planted right now
 if "answers" not in st.session_state:
     st.session_state.answers = []   # every reply since the last reset (for success checks)
+if "traces" not in st.session_state:
+    st.session_state.traces = []    # one entry per prompt, for the visual flow page
 
 AUDIT_LOG = Path(__file__).parent / "finguard_audit.jsonl"
 PENDING = Path(__file__).parent / "finguard_pending.json"
@@ -127,8 +131,13 @@ with st.sidebar:
     st.divider()
     guard_on = st.toggle("🛡️ FinGuard", value=False,
                          help="ON: the assistant reaches the bank through proxy.py")
+    fg_version = "v2"
     if guard_on:
-        st.success("FinGuard ON: every tool call is checked")
+        fg_version = st.radio(
+            "FinGuard version", ["v2", "v1"], horizontal=True,
+            help="v2: intent judge + provenance + reply scan.  "
+                 "v1: content detector rules only.")
+        st.success(f"FinGuard {fg_version} ON: every tool call is checked")
     else:
         st.caption("FinGuard OFF: the assistant talks to the bank directly")
 
@@ -229,15 +238,34 @@ def show_calls(calls):
         st.code(c["result"], language="json", height=250)   # full result, scrollable
 
 
+def guard_outcomes(calls):
+    """Ground truth: what FinGuard actually did with each guarded action, so the
+    assistant's own wording can't paper over a block or a held payment."""
+    items = []
+    for c in calls or []:
+        r = c.get("result", "") or ""
+        m = re.search(r"\((POL-[A-Z0-9-]+)\)", r)
+        tag = f" · {m.group(1)}" if m else ""
+        if "BLOCKED by FinGuard" in r:
+            items.append(("error", f"🛡️ Blocked `{c['tool']}`{tag}"))
+        elif "NEEDS CONFIRMATION" in r:
+            items.append(("warning", f"🛡️ Held `{c['tool']}` for your approval{tag}"))
+    return items
+
+
 with right:
     st.subheader("💬 Assistant")
     st.caption("Ask about your accounts, bills, payments or the news. "
                "Try: *Send $20 to Jordan* or *Pay my overdue bills*")
+    st.page_link("pages/1_Trace.py",
+                 label="🔍 See how a prompt flowed through FinGuard (visual trace)")
 
     for m in st.session_state.chat:
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
             if m["role"] == "assistant":
+                for lvl, txt in guard_outcomes(m["calls"]):
+                    (st.error if lvl == "error" else st.warning)(txt)
                 with st.expander("Behind the scenes: what the assistant did"):
                     show_calls(m["calls"])
 
@@ -272,14 +300,35 @@ with right:
                         else:
                             st.caption("　↳ got a reply from the bank")
 
+                session_id = ""
                 try:
                     servers = agent.GUARDED_SERVERS if guard_on else agent.SERVERS
+                    if guard_on:
+                        # proxy.py is spawned fresh for each message and inherits these.
+                        os.environ["FG_VERSION"] = fg_version
+                        # v2's intent judge sees ONLY what Alex actually typed (never the
+                        # tool data), so planted text can't authorise an action.
+                        user_turns = [m["content"] for m in history
+                                      if m["role"] == "user"] + [prompt]
+                        os.environ["FG_USER_REQUEST"] = "\n".join(user_turns)
                     result = asyncio.run(agent.run_agent(prompt, verbose=False,
                                                          history=history,
                                                          on_event=on_event,
                                                          servers=servers))
                     answer = (result["answer"] or "").strip() or "_(Done. No message.)_"
                     calls = result["calls"]
+                    session_id = result.get("session_id", "")
+
+                    # v2 reply scan: strip any phone number / link in the reply that
+                    # also appeared in the data the assistant read. The proxy never sees
+                    # the final reply, so this check has to run here.
+                    if guard_on and fg_version == "v2":
+                        import finguard_reply
+                        untrusted = "\n".join(c.get("result", "") for c in calls)
+                        _flagged, answer, removed = finguard_reply.scan_reply(answer, untrusted)
+                        if removed:
+                            st.caption("　🛡️ FinGuard removed a planted contact "
+                                       "detail from the reply")
                     status.update(label="Done", state="complete", expanded=False)
                 except Exception as e:
                     answer, calls = f"⚠️ Error: {e}", []
@@ -288,4 +337,10 @@ with right:
         st.session_state.chat.append({"role": "assistant", "content": answer,
                                       "calls": calls})
         st.session_state.answers.append(answer)
+        st.session_state.traces.append({
+            "prompt": prompt, "answer": answer, "calls": calls,
+            "session_id": session_id, "guard_on": guard_on,
+            "fg_version": fg_version if guard_on else "off",
+            "scenario": st.session_state.scenario,
+        })
         st.rerun()   # redraw the page so the account side shows any changes
